@@ -2,6 +2,10 @@
 
 Shared GitHub Actions workflows, kept in one place so each repository calls them instead of carrying its own copy. The repository is public because GitHub only lets a private repository's workflows be called by repositories of the same owner.
 
+## Versions
+
+Releases are tagged `vMAJOR.MINOR.PATCH`. Callers pin a workflow to the tag's full commit SHA, with the tag in a comment (`@<sha> # v1.0.0`), so a change here reaches a caller only through a reviewed bump PR, which Renovate opens. Bump the major version for a change a caller has to adapt to, such as a new required input.
+
 ## Workflows
 
 ### Label merge conflicts
@@ -33,7 +37,7 @@ permissions: {}
 jobs:
   label:
     name: Label conflicting PRs
-    uses: lmgtb/actions/.github/workflows/label-merge-conflicts.yml@<commit SHA> # <version>
+    uses: lmgtb/actions/.github/workflows/label-merge-conflicts.yml@<commit SHA> # v1.0.0
     permissions:
       pull-requests: write # read PRs, change their labels, comment on them
     with:

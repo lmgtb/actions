@@ -1,7 +1,8 @@
 # Label merge conflicts: the shared job that keeps the `merge-conflict` label
 # on every open PR that conflicts with its base branch, and takes it off once
 # the PR merges cleanly again. Each calling repository's own workflow only
-# picks its triggers and runner; README.md shows how to call it.
+# picks its triggers, and its runner if the default doesn't suit; README.md
+# shows how to call it.
 #
 # This repository is public so that private repositories of any owner can
 # call it; GitHub only lets a private repository's workflows be called from
@@ -27,10 +28,11 @@
 # Signal: `mergeable` is false when a PR conflicts with its base, true when it
 # doesn't, and null while GitHub is still working it out.
 #
-# Runner: the `runs-on` input, as JSON, so each caller keeps its own runner (a
-# GitHub-hosted label, or a self-hosted label list on accounts where
-# GitHub-hosted runners don't start). The job is a minute of API calls through
-# actions/github-script, which runs on the runner's own Node.
+# Runner: the newest GitHub-hosted Ubuntu, pinned by version rather than
+# ubuntu-latest so a new image arrives through a reviewed change here. A caller
+# whose account can't start GitHub-hosted jobs passes its own `runs-on`, as
+# JSON. The job is a minute of API calls through actions/github-script, which
+# runs on the runner's own Node.
 #
 # Trust boundary: the job checks out nothing and runs no repository code, so
 # callers may trigger it from pull_request_target. That's needed because
@@ -45,9 +47,9 @@ on:
       runs-on:
         description: >-
           The job's runs-on value as JSON: a quoted label such as
-          '"ubuntu-24.04"', or a label list such as '["self-hosted", "nix-personal"]'.
+          '"ubuntu-26.04"', or a label list such as '["self-hosted", "my-label"]'.
         type: string
-        required: true
+        default: '"ubuntu-26.04"'
       label:
         description: The label kept on conflicting PRs.
         type: string

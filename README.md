@@ -16,7 +16,7 @@ Inputs:
 
 | Input | Required | Default | What it is |
 | --- | --- | --- | --- |
-| `runs-on` | yes | | The job's `runs-on` as JSON: `'"ubuntu-24.04"'`, or `'["self-hosted", "my-label"]'` |
+| `runs-on` | no | `'"ubuntu-26.04"'` | The job's `runs-on` as JSON, for a caller that can't use the default: a quoted label, or a label list such as `'["self-hosted", "my-label"]'` |
 | `label` | no | `merge-conflict` | The label kept on conflicting PRs |
 
 Call it from `.github/workflows/label-merge-conflicts.yml` in your repository:
@@ -40,8 +40,13 @@ jobs:
     uses: lmgtb/actions/.github/workflows/label-merge-conflicts.yml@<commit SHA> # v1.0.0
     permissions:
       pull-requests: write # read PRs, change their labels, comment on them
+```
+
+The job runs on the newest GitHub-hosted Ubuntu, pinned by version. If your account can't start GitHub-hosted jobs, pass your own runner:
+
+```yaml
     with:
-      runs-on: '"ubuntu-24.04"'
+      runs-on: '["self-hosted", "my-label"]'
 ```
 
 `pull_request_target` is needed because GitHub doesn't run `pull_request` workflows for a PR that has a merge conflict. It's safe here because the job checks out nothing and runs no repository code.

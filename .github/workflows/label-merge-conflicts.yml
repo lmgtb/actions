@@ -154,12 +154,19 @@ jobs:
                   await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels: [label] });
                   core.info(`PR ${pr.number}: added ${label}`);
                 }
-              } else if (labeled) {
+              } else {
+                // Check the note even without the label: a run that posted
+                // the note but stopped before labeling would otherwise leave
+                // it saying "conflicts", and the next conflict would match it
+                // and post nothing new.
                 const note = await latestNote(pr);
                 if (note?.body.startsWith(conflictStart)) {
                   await github.rest.issues.updateComment({ owner, repo, comment_id: note.id, body: clearText(base) });
+                  core.info(`PR ${pr.number}: cleared the note`);
                 }
-                await github.rest.issues.removeLabel({ owner, repo, issue_number: pr.number, name: label });
-                core.info(`PR ${pr.number}: removed ${label}`);
+                if (labeled) {
+                  await github.rest.issues.removeLabel({ owner, repo, issue_number: pr.number, name: label });
+                  core.info(`PR ${pr.number}: removed ${label}`);
+                }
               }
             }

@@ -4,7 +4,7 @@ Shared GitHub Actions workflows, kept in one place so each repository calls them
 
 ## Versions
 
-Releases are tagged `vMAJOR.MINOR.PATCH`. Callers pin a workflow to the tag's full commit SHA, with the tag in a comment (`@<sha> # v1.0.0`), so a change here reaches a caller only through a reviewed bump PR, which Renovate opens. Bump the major version for a change a caller has to adapt to, such as a new required input.
+Releases are tagged `vMAJOR.MINOR.PATCH`, automatically: [`release.yml`](.github/workflows/release.yml) tags each push to `main` from its Conventional Commit type (`feat` minor, `fix` or `perf` patch, `!` or a `BREAKING CHANGE` footer major; `ci`, `docs` and the like no release). Callers pin a workflow to the tag's full commit SHA, with the tag in a comment (`@<sha> # v1.0.0`), so a change here reaches a caller only through a reviewed bump PR, which Renovate opens. Mark a change a caller has to adapt to, such as a new required input, as breaking (`feat!:`), so it gets a new major version.
 
 ## Workflows
 

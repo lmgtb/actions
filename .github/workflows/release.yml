@@ -2,12 +2,14 @@
 # tags by hand. Callers pin a workflow here to a tag's commit SHA (README.md,
 # "Versions"), and Renovate opens their bump PRs when a new tag appears.
 #
-# The bump comes from the Conventional Commit subjects in the push (PRs are
-# squash-merged, so usually one): a `!` after the type or a `BREAKING CHANGE`
-# footer bumps the major version, `feat` the minor, `fix` and `perf` the patch.
-# Anything else (`ci`, `docs`, `chore`, `refactor`, `test`, ...) changes nothing
-# a caller runs, so it gets no release. With no `v*` tag yet, the push is
-# tagged v1.0.0.
+# The bump comes from the Conventional Commit subjects of every commit since
+# the latest release: a `!` after the type or a `BREAKING CHANGE` footer bumps
+# the major version, `feat` the minor, `fix` and `perf` the patch. Anything
+# else (`ci`, `docs`, `chore`, `refactor`, `test`, ...) changes nothing a
+# caller runs, so it gets no release. With no `v*` tag yet, the push is tagged
+# v1.0.0. Reading from the latest release, not just this push, means a queued
+# run that a newer push replaced loses nothing, and a re-run of an old job
+# finds its commit already released and skips it.
 #
 # The release is created through the API with GITHUB_TOKEN, which also creates
 # its tag on the pushed commit; GitHub writes the notes from the merged PRs.
@@ -55,13 +57,40 @@ jobs:
               .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
             const latest = versions.at(-1);
 
+            // Read every commit since the latest release, not just this push's:
+            // a queued run that a newer push replaced, or a re-run of an old job,
+            // must neither drop nor re-release anything.
+            let messages = [];
+            if (latest) {
+              const latestTag = `v${latest.join(".")}`;
+              const compared = [];
+              let total = Infinity;
+              for (let page = 1; compared.length < total; page++) {
+                const { data } = await github.rest.repos.compareCommitsWithBasehead({
+                  owner,
+                  repo,
+                  basehead: `${latestTag}...${context.sha}`,
+                  per_page: 100,
+                  page,
+                });
+                if (data.status === "identical" || data.status === "behind") {
+                  core.info(`No release: ${context.sha} is already in ${latestTag}.`);
+                  return;
+                }
+                total = data.total_commits;
+                if (data.commits.length === 0) break;
+                compared.push(...data.commits);
+              }
+              messages = compared.map((each) => each.commit.message);
+            }
+
             // 0 = no release, 1 = patch, 2 = minor, 3 = major.
             let bump = 0;
-            for (const commit of context.payload.commits ?? []) {
-              const match = commitSubject.exec(commit.message);
+            for (const message of messages) {
+              const match = commitSubject.exec(message);
               if (!match) continue;
               const [, type, bang] = match;
-              if (bang || breakingFooter.test(commit.message)) bump = Math.max(bump, 3);
+              if (bang || breakingFooter.test(message)) bump = Math.max(bump, 3);
               else if (type === "feat") bump = Math.max(bump, 2);
               else if (type === "fix" || type === "perf") bump = Math.max(bump, 1);
             }

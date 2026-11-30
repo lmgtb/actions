@@ -1,0 +1,172 @@
+# Label merge conflicts: the shared job that keeps the `merge-conflict` label
+# on every open PR that conflicts with its base branch, and takes it off once
+# the PR merges cleanly again. Each calling repository's own workflow only
+# picks its triggers, and its runner if the default doesn't suit; README.md
+# shows how to call it.
+#
+# This repository is public so that private repositories of any owner can
+# call it; GitHub only lets a private repository's workflows be called from
+# repositories of the same owner.
+#
+# Why: GitHub sends no event when a PR goes into conflict. It works out
+# mergeability lazily, and a push to main starts nothing on the PRs it
+# breaks. This job labels the PR and posts a comment each time it goes into
+# conflict, then edits that comment when the conflict clears. The new comment
+# is what reaches the agent that opened the PR, if it subscribed to the PR's
+# activity: a session's PR subscription gets new comments, but not label
+# changes or comment edits. It can then merge the base branch in and fix it
+# (see the calling repository's AGENTS.md).
+#
+# When (the caller's triggers; the `github` context is the caller's event):
+# - Each push to main checks every open PR based on main, drafts included.
+# - Each push to a PR checks that PR and any PR stacked on it (based on its
+#   branch), so a stacked PR's label follows its base, and a fixed PR's label
+#   comes off.
+# - Retargeting a PR to another base checks it again.
+# - workflow_dispatch checks every open PR by hand.
+#
+# Signal: `mergeable` is false when a PR conflicts with its base, true when it
+# doesn't, and null while GitHub is still working it out.
+#
+# Runner: the newest GitHub-hosted Ubuntu, pinned by version rather than
+# ubuntu-latest so a new image arrives through a reviewed change here. A caller
+# whose account can't start GitHub-hosted jobs passes its own `runs-on`, as
+# JSON. The job is a minute of API calls through actions/github-script, which
+# runs on the runner's own Node.
+#
+# Trust boundary: the job checks out nothing and runs no repository code, so
+# callers may trigger it from pull_request_target. That's needed because
+# GitHub doesn't run pull_request workflows for a PR that has a merge
+# conflict. The caller grants `pull-requests: write`; the token can only read
+# PRs, change their labels and comment on them.
+name: Label merge conflicts
+
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: >-
+          The job's runs-on value as JSON: a quoted label such as
+          '"ubuntu-26.04"', or a label list such as '["self-hosted", "my-label"]'.
+        type: string
+        default: '"ubuntu-26.04"'
+      label:
+        description: The label kept on conflicting PRs.
+        type: string
+        default: merge-conflict
+
+permissions: {}
+
+jobs:
+  label:
+    name: Label conflicting PRs
+    # `edited` also fires for title and body changes; only a new base matters.
+    if: github.event.action != 'edited' || github.event.changes.base
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    # On the job, so a skipped `edited` run doesn't cancel a real one. A newer
+    # run sees the newer state, and every write is checked against a fresh read.
+    concurrency:
+      group: label-merge-conflicts-${{ github.event.pull_request.number || 'sweep' }}
+      cancel-in-progress: true
+    timeout-minutes: 15
+    permissions:
+      pull-requests: write # read PRs, change their labels, comment on them
+    steps:
+      - name: Label PRs that conflict with their base
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          LABEL: ${{ inputs.label }}
+        with:
+          script: |
+            const label = process.env.LABEL;
+            const { owner, repo } = context.repo;
+            const event = context.payload.pull_request;
+            const open = await github.paginate(github.rest.pulls.list, {
+              owner,
+              repo,
+              state: "open",
+              per_page: 100,
+            });
+            const numbers = open
+              .filter((pr) => {
+                if (event) return pr.number === event.number || pr.base.ref === event.head.ref;
+                if (context.eventName === "push") return pr.base.ref === "main";
+                return true;
+              })
+              .map((pr) => pr.number);
+            core.info(`Checking PRs: ${numbers.join(", ") || "none"}`);
+
+            // GitHub computes mergeability lazily; asking starts it. Ask for
+            // every PR at once, then again for those still pending, for up to
+            // about a minute.
+            const prs = new Map();
+            let pending = numbers;
+            for (let attempt = 0; attempt < 12 && pending.length > 0; attempt++) {
+              if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 5000));
+              const fetched = await Promise.all(
+                pending.map((pull_number) => github.rest.pulls.get({ owner, repo, pull_number })),
+              );
+              for (const { data } of fetched) prs.set(data.number, data);
+              pending = pending.filter((number) => prs.get(number).mergeable === null);
+            }
+
+            // A label change or a comment edit doesn't wake a session
+            // subscribed to the PR, but a new comment does. So each time a PR
+            // goes into conflict it gets a new comment, and the newest one is
+            // edited when the conflict clears. The comment is written before the
+            // label goes on and edited before it comes off, so a run that stops
+            // halfway is put right by the next one.
+            const marker = "<!-- label-merge-conflicts -->";
+            const conflictStart = `${marker}\nThis PR conflicts with`;
+            const conflictText = (base) =>
+              `${conflictStart} ${base}. Merge ${base} into this branch and resolve the conflicts; AGENTS.md says how.`;
+            const clearText = (base) => `${marker}\nThis PR no longer conflicts with ${base}.`;
+            async function latestNote(pr) {
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner,
+                repo,
+                issue_number: pr.number,
+                per_page: 100,
+              });
+              return comments.filter((each) => each.user?.type === "Bot" && each.body?.startsWith(marker)).at(-1);
+            }
+
+            for (const number of prs.keys()) {
+              // Read the PR again just before writing, so a sweep that waited
+              // on other PRs doesn't act on a stale state.
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+              const labeled = pr.labels.some((each) => each.name === label);
+              core.info(`PR ${pr.number}: mergeable=${pr.mergeable}, labeled=${labeled}`);
+              if (pr.state !== "open" || pr.mergeable === null) continue;
+              const base = "`" + pr.base.ref + "`";
+              if (!pr.mergeable) {
+                const note = await latestNote(pr);
+                if (note?.body !== conflictText(base)) {
+                  await github.rest.issues.createComment({
+                    owner,
+                    repo,
+                    issue_number: pr.number,
+                    body: conflictText(base),
+                  });
+                  core.info(`PR ${pr.number}: commented`);
+                }
+                if (!labeled) {
+                  await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels: [label] });
+                  core.info(`PR ${pr.number}: added ${label}`);
+                }
+              } else {
+                // Check the note even without the label: a run that posted
+                // the note but stopped before labeling would otherwise leave
+                // it saying "conflicts", and the next conflict would match it
+                // and post nothing new.
+                const note = await latestNote(pr);
+                if (note?.body.startsWith(conflictStart)) {
+                  await github.rest.issues.updateComment({ owner, repo, comment_id: note.id, body: clearText(base) });
+                  core.info(`PR ${pr.number}: cleared the note`);
+                }
+                if (labeled) {
+                  await github.rest.issues.removeLabel({ owner, repo, issue_number: pr.number, name: label });
+                  core.info(`PR ${pr.number}: removed ${label}`);
+                }
+              }
+            }

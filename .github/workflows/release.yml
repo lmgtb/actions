@@ -1,0 +1,117 @@
+# Release: tags every push to main that changes what callers get, so nobody
+# tags by hand. Callers pin a workflow here to a tag's commit SHA (README.md,
+# "Versions"), and Renovate opens their bump PRs when a new tag appears.
+#
+# The bump comes from the Conventional Commit subjects of every commit since
+# the latest release: a `!` after the type or a `BREAKING CHANGE` footer bumps
+# the major version, `feat` the minor, `fix` and `perf` the patch. Anything
+# else (`ci`, `docs`, `chore`, `refactor`, `test`, ...) changes nothing a
+# caller runs, so it gets no release. With no `v*` tag yet, the push is tagged
+# v1.0.0. Reading from the latest release, not just this push, means a queued
+# run that a newer push replaced loses nothing, and a re-run of an old job
+# finds its commit already released and skips it.
+#
+# The release is created through the API with GITHUB_TOKEN, which also creates
+# its tag on the pushed commit; GitHub writes the notes from the merged PRs.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  release:
+    name: Tag a release
+    runs-on: ubuntu-26.04
+    # Two quick merges get tagged one after the other, never at once.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    timeout-minutes: 5
+    permissions:
+      contents: write # create the release and its tag
+    steps:
+      - name: Tag the pushed commit
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            /** Matches a release tag such as `v1.2.3`, capturing the three numbers. */
+            const versionTag = /^v(\d+)\.(\d+)\.(\d+)$/;
+            /** Matches a Conventional Commit subject's type, optional scope and optional `!`. */
+            const commitSubject = /^(\w+)(?:\([^)]*\))?(!)?:/;
+            /** Matches a `BREAKING CHANGE:` or `BREAKING-CHANGE:` footer anywhere in the message. */
+            const breakingFooter = /^BREAKING[ -]CHANGE:/m;
+
+            const { owner, repo } = context.repo;
+            const refs = await github.paginate(github.rest.git.listMatchingRefs, {
+              owner,
+              repo,
+              ref: "tags/v",
+            });
+            const versions = refs
+              .map((ref) => versionTag.exec(ref.ref.replace("refs/tags/", "")))
+              .filter(Boolean)
+              .map((match) => match.slice(1).map(Number))
+              .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+            const latest = versions.at(-1);
+
+            // Read every commit since the latest release, not just this push's:
+            // a queued run that a newer push replaced, or a re-run of an old job,
+            // must neither drop nor re-release anything.
+            let messages = [];
+            if (latest) {
+              const latestTag = `v${latest.join(".")}`;
+              const compared = [];
+              let total = Infinity;
+              for (let page = 1; compared.length < total; page++) {
+                const { data } = await github.rest.repos.compareCommitsWithBasehead({
+                  owner,
+                  repo,
+                  basehead: `${latestTag}...${context.sha}`,
+                  per_page: 100,
+                  page,
+                });
+                if (data.status === "identical" || data.status === "behind") {
+                  core.info(`No release: ${context.sha} is already in ${latestTag}.`);
+                  return;
+                }
+                total = data.total_commits;
+                if (data.commits.length === 0) break;
+                compared.push(...data.commits);
+              }
+              messages = compared.map((each) => each.commit.message);
+            }
+
+            // 0 = no release, 1 = patch, 2 = minor, 3 = major.
+            let bump = 0;
+            for (const message of messages) {
+              const match = commitSubject.exec(message);
+              if (!match) continue;
+              const [, type, bang] = match;
+              if (bang || breakingFooter.test(message)) bump = Math.max(bump, 3);
+              else if (type === "feat") bump = Math.max(bump, 2);
+              else if (type === "fix" || type === "perf") bump = Math.max(bump, 1);
+            }
+
+            let next;
+            if (!latest) next = [1, 0, 0];
+            else if (bump === 3) next = [latest[0] + 1, 0, 0];
+            else if (bump === 2) next = [latest[0], latest[1] + 1, 0];
+            else if (bump === 1) next = [latest[0], latest[1], latest[2] + 1];
+            if (!next) {
+              core.info(`No release: nothing here changes what callers run (latest v${latest.join(".")}).`);
+              return;
+            }
+
+            const tag = `v${next.join(".")}`;
+            await github.rest.repos.createRelease({
+              owner,
+              repo,
+              tag_name: tag,
+              target_commitish: context.sha,
+              name: tag,
+              generate_release_notes: true,
+            });
+            core.notice(`Released ${tag} at ${context.sha}.`);

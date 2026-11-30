@@ -1,0 +1,5 @@
+# actionlint 1.7.12 predates GitHub's ubuntu-26.04 image and rejects its label;
+# listing it here is how actionlint accepts a label it doesn't know.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

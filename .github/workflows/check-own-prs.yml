@@ -1,0 +1,24 @@
+# Requires human, on this repository's own PRs: calls the shared check in
+# requires-human.yml from the PR's own copy, so a PR that changes the check
+# tests the change on itself. AGENTS.md says when a PR gets the label.
+#
+# Trigger: pull_request rather than the pull_request_target that README.md
+# suggests for callers, because here the check and the PR live in the same
+# repository: a PR can change the check either way, and only pull_request runs
+# the PR's own copy. A PR with a merge conflict gets no run, which costs
+# nothing, since it can't merge until the conflict is fixed and that push runs
+# the check again.
+name: Requires human
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  check:
+    name: Requires human
+    uses: ./.github/workflows/requires-human.yml
+    permissions:
+      pull-requests: read # read the PR's labels

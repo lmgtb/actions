@@ -1,0 +1,87 @@
+# Requires human: the shared check that fails while a PR carries the
+# `requires human` label, and passes once the label comes off. The label means
+# a person has to do something before the PR can merge (make a decision, set a
+# secret, run a manual step), beyond merging it; a PR that can merge as it
+# stands doesn't carry it. The red check keeps such a PR from being merged by
+# accident; a repository that wants it enforced makes it a required check.
+# Each calling repository's own workflow only picks its triggers, and its
+# runner if the default doesn't suit; README.md shows how to call it.
+#
+# This repository is public so that private repositories of any owner can
+# call it; GitHub only lets a private repository's workflows be called from
+# repositories of the same owner.
+#
+# When (the caller's triggers; the `github` context is the caller's event):
+# - Adding or removing a label runs it again, so the check follows the label.
+# - Opening, reopening or pushing to a PR runs it on the new head commit,
+#   which would otherwise have no result for this check.
+# - Any other event, with no PR in it, passes with a notice.
+#
+# Signal: the PR's labels as the API reports them when the job runs, not as
+# the event recorded them, so re-running a failed check after the label came
+# off passes.
+#
+# Runner: the newest GitHub-hosted Ubuntu, pinned by version rather than
+# ubuntu-latest so a new image arrives through a reviewed change here. A caller
+# whose account can't start GitHub-hosted jobs passes its own `runs-on`, as
+# JSON. The job is one API call through actions/github-script, which runs on
+# the runner's own Node.
+#
+# Trust boundary: the job checks out nothing and runs no repository code, so
+# callers may trigger it from pull_request_target. That runs the base branch's
+# copy of the caller, so a PR can't drop or weaken its own check, and it also
+# runs for a PR that has a merge conflict. The caller grants
+# `pull-requests: read`; the token can only read PRs.
+name: Requires human
+
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: >-
+          The job's runs-on value as JSON: a quoted label such as
+          '"ubuntu-26.04"', or a label list such as '["self-hosted", "my-label"]'.
+        type: string
+        default: '"ubuntu-26.04"'
+      label:
+        description: The label that fails the check while it's on the PR.
+        type: string
+        default: requires human
+
+permissions: {}
+
+jobs:
+  check:
+    name: No requires human label
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    # A newer run sees the newer labels, so it replaces an older one.
+    concurrency:
+      group: requires-human-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read # read the PR's labels
+    steps:
+      - name: Fail while the PR carries the label
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          LABEL: ${{ inputs.label }}
+        with:
+          script: |
+            const label = process.env.LABEL;
+            const event = context.payload.pull_request;
+            if (!event) {
+              core.notice(`No PR in this ${context.eventName} event, so there is no label to check.`);
+              return;
+            }
+            const { owner, repo } = context.repo;
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: event.number });
+            // GitHub label names are unique regardless of case.
+            const labeled = pr.labels.some((each) => each.name.toLowerCase() === label.toLowerCase());
+            core.info(`PR ${pr.number}: labeled=${labeled}`);
+            if (labeled) {
+              core.setFailed(
+                `PR ${pr.number} carries the "${label}" label: a person has to do something before it can merge. ` +
+                  `Take the label off once that's done, and this check passes.`,
+              );
+            }

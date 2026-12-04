@@ -50,3 +50,38 @@ The job runs on the newest GitHub-hosted Ubuntu, pinned by version. If your acco
 ```
 
 `pull_request_target` is needed because GitHub doesn't run `pull_request` workflows for a PR that has a merge conflict. It's safe here because the job checks out nothing and runs no repository code.
+
+### Requires human
+
+[`.github/workflows/requires-human.yml`](.github/workflows/requires-human.yml) fails a check while a PR carries the `requires human` label, and passes once the label comes off. The label means a person has to do something before the PR can merge, such as making a decision, setting a secret or running a manual step; a PR that can merge as it stands doesn't carry it. Make the check required in a branch ruleset if the repository should refuse to merge such a PR, rather than only show it red. The file's header explains when it runs and why.
+
+Inputs:
+
+| Input | Required | Default | What it is |
+| --- | --- | --- | --- |
+| `runs-on` | no | `'"ubuntu-26.04"'` | The job's `runs-on` as JSON, for a caller that can't use the default: a quoted label, or a label list such as `'["self-hosted", "my-label"]'` |
+| `label` | no | `requires human` | The label that fails the check while it's on the PR |
+
+Call it from `.github/workflows/requires-human.yml` in your repository:
+
+```yaml
+name: Requires human
+
+on:
+  # Runs the base branch's copy of this file and never touches PR code.
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  check:
+    name: Requires human
+    uses: lmgtb/actions/.github/workflows/requires-human.yml@<commit SHA> # v1.1.0
+    permissions:
+      pull-requests: read # read the PR's labels
+```
+
+Pass `runs-on` the same way as for the merge-conflict workflow if your account can't start GitHub-hosted jobs.
+
+`pull_request_target` runs the base branch's copy of your workflow, so a PR can't drop or weaken its own check, and it also runs for a PR that has a merge conflict. It's safe here because the job checks out nothing and runs no repository code. The check then shows as `Requires human / No requires human label`.

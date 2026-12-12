@@ -55,9 +55,11 @@ jobs:
   check:
     name: No ${{ inputs.label }} label
     runs-on: ${{ fromJSON(inputs.runs-on) }}
-    # A newer run sees the newer labels, so it replaces an older one.
+    # A newer run sees the newer labels, so it replaces an older one. The
+    # label is in the group, so a caller checking another label on the same PR
+    # runs beside this one instead of cancelling it.
     concurrency:
-      group: requires-human-${{ github.event.pull_request.number || github.run_id }}
+      group: requires-human-${{ inputs.label }}-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: true
     timeout-minutes: 5
     permissions:

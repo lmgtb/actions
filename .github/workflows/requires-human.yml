@@ -1,9 +1,11 @@
 # Requires human: the shared check that fails while a PR carries the
 # `requires human` label, and passes once the label comes off. The label means
 # a person has to do something before the PR can merge (make a decision, set a
-# secret, run a manual step), beyond merging it; a PR that can merge as it
-# stands doesn't carry it. The red check keeps such a PR from being merged by
-# accident; a repository that wants it enforced makes it a required check.
+# secret or run a migration the merge would break without), beyond reviewing
+# and merging it; a PR that can merge as it stands doesn't carry it, even when
+# someone has setup to do after the merge. The red check keeps such a PR from
+# being merged by accident; a repository that wants it enforced makes it a
+# required check.
 # Each calling repository's own workflow only picks its triggers, and its
 # runner if the default doesn't suit; README.md shows how to call it.
 #
@@ -81,7 +83,7 @@ jobs:
             core.info(`PR ${pr.number}: labeled=${labeled}`);
             if (labeled) {
               core.setFailed(
-                `PR ${pr.number} carries the "${label}" label: a person has to do something before it can merge. ` +
+                `PR ${pr.number} carries the "${label}" label: a person has to do something before it can merge, beyond reviewing it. ` +
                   `Take the label off once that's done, and this check passes.`,
               );
             }

@@ -2,7 +2,8 @@
 # `requires human` label, and passes once the label comes off. The label means
 # a person has to do something before the PR can merge (make a decision, set a
 # secret, run a manual step), beyond merging it; a PR that can merge as it
-# stands doesn't carry it. The red check keeps such a PR from being merged by
+# stands doesn't carry it. A caller can pass another label in `label`, such as
+# `requires agent` for a step an agent takes; the check is named after it. The red check keeps such a PR from being merged by
 # accident; a repository that wants it enforced makes it a required check.
 # Each calling repository's own workflow only picks its triggers, and its
 # runner if the default doesn't suit; README.md shows how to call it.
@@ -52,7 +53,7 @@ permissions: {}
 
 jobs:
   check:
-    name: No requires human label
+    name: No ${{ inputs.label }} label
     runs-on: ${{ fromJSON(inputs.runs-on) }}
     # A newer run sees the newer labels, so it replaces an older one.
     concurrency:
@@ -81,7 +82,7 @@ jobs:
             core.info(`PR ${pr.number}: labeled=${labeled}`);
             if (labeled) {
               core.setFailed(
-                `PR ${pr.number} carries the "${label}" label: a person has to do something before it can merge. ` +
+                `PR ${pr.number} carries the "${label}" label: a step has to be done before it can merge. ` +
                   `Take the label off once that's done, and this check passes.`,
               );
             }

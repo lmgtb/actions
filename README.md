@@ -53,7 +53,7 @@ The job runs on the newest GitHub-hosted Ubuntu, pinned by version. If your acco
 
 ### Requires human
 
-[`.github/workflows/requires-human.yml`](.github/workflows/requires-human.yml) fails a check while a PR carries the `requires human` label, and passes once the label comes off. The label means a person has to do something before the PR can merge, such as making a decision, setting a secret or running a manual step; a PR that can merge as it stands doesn't carry it. Make the check required in a branch ruleset if the repository should refuse to merge such a PR, rather than only show it red. The file's header explains when it runs and why.
+[`.github/workflows/requires-human.yml`](.github/workflows/requires-human.yml) fails a check while a PR carries the `requires human` label, and passes once the label comes off. The label means a person has to do something before the PR can merge, beyond reviewing and merging it, such as making a decision, or setting a secret or running a migration that the merge would break without. A PR that can merge as it stands doesn't carry it, even when someone has setup to do after the merge, such as creating an account, adding a key or allowing a network host. Make the check required in a branch ruleset if the repository should refuse to merge such a PR, rather than only show it red. The file's header explains when it runs and why.
 
 Inputs:
 

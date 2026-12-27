@@ -4,9 +4,10 @@
 # secret or run a migration the merge would break without), beyond reviewing
 # and merging it; a PR that can merge as it stands doesn't carry it, even when
 # someone has setup to do after the merge. A caller can pass another label in
-# `label`, such as `requires agent` for a step an agent takes; the check is
-# named after it. The red check keeps such a PR from being merged by accident;
-# a repository that wants it enforced makes it a required check.
+# `label`, such as `requires agent` for a step an agent takes, or several
+# separated by commas, which one job checks together; the check is named after
+# them. The red check keeps such a PR from being merged by accident; a
+# repository that wants it enforced makes it a required check.
 # Each calling repository's own workflow only picks its triggers, and its
 # runner if the default doesn't suit; README.md shows how to call it.
 #
@@ -47,7 +48,9 @@ on:
         type: string
         default: '"ubuntu-26.04"'
       label:
-        description: The label that fails the check while it's on the PR.
+        description: >-
+          The label that fails the check while it's on the PR, or several
+          separated by commas, any of which fails it.
         type: string
         default: requires human
 
@@ -57,9 +60,9 @@ jobs:
   check:
     name: No ${{ inputs.label }} label
     runs-on: ${{ fromJSON(inputs.runs-on) }}
-    # A newer run sees the newer labels, so it replaces an older one. The
-    # label is in the group, so a caller checking another label on the same PR
-    # runs beside this one instead of cancelling it.
+    # A newer run sees the newer labels, so it replaces an older one. `label`
+    # is in the group, so a caller checking another label on the same PR runs
+    # beside this one instead of cancelling it.
     concurrency:
       group: requires-human-${{ inputs.label }}-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: true
@@ -67,26 +70,34 @@ jobs:
     permissions:
       pull-requests: read # read the PR's labels
     steps:
-      - name: Fail while the PR carries the label
+      - name: Fail while the PR carries a label it waits on
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          LABEL: ${{ inputs.label }}
+          LABELS: ${{ inputs.label }}
         with:
           script: |
-            const label = process.env.LABEL;
+            const labels = process.env.LABELS.split(',').map((each) => each.trim()).filter(Boolean);
+            if (labels.length === 0) {
+              core.setFailed('The `label` input names no label.');
+              return;
+            }
             const event = context.payload.pull_request;
             if (!event) {
-              core.notice(`No PR in this ${context.eventName} event, so there is no label to check.`);
+              core.notice(`No PR in this ${context.eventName} event, so there are no labels to check.`);
               return;
             }
             const { owner, repo } = context.repo;
             const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: event.number });
             // GitHub label names are unique regardless of case.
-            const labeled = pr.labels.some((each) => each.name.toLowerCase() === label.toLowerCase());
-            core.info(`PR ${pr.number}: labeled=${labeled}`);
-            if (labeled) {
-              core.setFailed(
+            const onPr = new Set(pr.labels.map((each) => each.name.toLowerCase()));
+            const found = labels.filter((each) => onPr.has(each.toLowerCase()));
+            core.info(`PR ${pr.number}: found=${JSON.stringify(found)}`);
+            for (const label of found) {
+              core.error(
                 `PR ${pr.number} carries the "${label}" label: a step has to be done before it can merge, beyond reviewing it. ` +
                   `Take the label off once that's done, and this check passes.`,
               );
+            }
+            if (found.length > 0) {
+              core.setFailed(`PR ${pr.number} waits on: ${found.join(', ')}.`);
             }

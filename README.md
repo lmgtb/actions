@@ -60,7 +60,7 @@ Inputs:
 | Input | Required | Default | What it is |
 | --- | --- | --- | --- |
 | `runs-on` | no | `'"ubuntu-26.04"'` | The job's `runs-on` as JSON, for a caller that can't use the default: a quoted label, or a label list such as `'["self-hosted", "my-label"]'` |
-| `label` | no | `requires human` | The label that fails the check while it's on the PR |
+| `label` | no | `requires human` | The label that fails the check while it's on the PR, or several separated by commas, any of which fails it |
 
 Call it from `.github/workflows/requires-human.yml` in your repository:
 
@@ -86,4 +86,11 @@ Pass `runs-on` the same way as for the merge-conflict workflow if your account c
 
 `pull_request_target` runs the base branch's copy of your workflow, so a PR can't drop or weaken its own check, and it also runs for a PR that has a merge conflict. It's safe here because the job checks out nothing and runs no repository code. The check then shows as `Requires human / No requires human label`.
 
-To hold PRs on a second label, such as `requires agent` for a step an agent takes before the merge, call it again from another file with `label: requires agent` under `with:` and its own `name:`. The check is named after the label, so that one shows as `Requires agent / No requires agent label`.
+To hold PRs on more than one label, such as `requires agent` for a step an agent takes before the merge, list them under `with:`, separated by commas:
+
+```yaml
+    with:
+      label: requires human, requires agent
+```
+
+One job checks them all, and fails with an error for each label the PR carries. The check is named after them, so with `name: Requires human or agent` it shows as `Requires human or agent / No requires human, requires agent label`. A label whose own name has a comma can't be checked.
